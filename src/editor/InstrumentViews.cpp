@@ -12,7 +12,8 @@ using namespace BitMotor;
 
 namespace {
 
-const std::vector<std::string> Waves = {"sine", "square", "saw", "triangle", "noise"};
+const std::vector<std::string> Waves = {"sine", "square", "saw", "triangle", "noise", "sample"};
+const std::vector<std::string> Filters = {"lowpass", "highpass", "bandpass"};
 
 // The envelope as a line: attack, decay, a held sustain, release.
 void DrawEnvelope(Rect area, const Instrument& instrument, Color color) {
@@ -45,6 +46,7 @@ void DrawWave(Rect area, const Instrument& instrument, Color color) {
         else if (instrument.Wave == "square") v = t < instrument.Width ? 1.0f : -1.0f;
         else if (instrument.Wave == "saw") v = 1 - 2 * t;
         else if (instrument.Wave == "triangle") v = t < 0.5f ? 4 * t - 1 : 3 - 4 * t;
+        else if (instrument.Wave == "sample") v = std::sin(t * 6.2831853f * 3) * (1 - t); // a recorded sound
         else {
             noise = noise * 1664525u + 1013904223u;
             v = float(noise >> 8) / float(1 << 24) * 2 - 1;
@@ -93,12 +95,13 @@ void Editor::DrawInstrument(Rect area) {
     Fx::Button(test, Tr("instrument.try"));
     if (UI::Hovered(test) && Input::MousePressed(MouseButton::Left)) {
         if (testNote >= 0) Music::ReleaseNote(testNote);
-        testNote = Music::PlayNote(song.Instruments[instrument], float(12 * (octave + 1)));
+        testNote = Music::PlayNote(song.Instruments[instrument], float(12 * (octave + 1)), 1, &song);
     }
     UI::Tooltip(Tr("instrument.try.tip"));
 
     Instrument& in = song.Instruments[instrument];
-    const float rowHeight = 30, content = 15 * (rowHeight + 6) + 2 * (86 + 8);
+    const bool sample = in.Wave == "sample";
+    const float rowHeight = 30, content = float(29 + (sample ? 3 : 0)) * (rowHeight + 6) + 2 * (86 + 8);
     const Rect scrollArea{area.X, area.Y + 36, area.Width, area.Height - 36};
     const Vec2 at = Fx::BeginScrollArea(scrollArea, {0, content}, instrumentScroll);
     const float width = Fx::ScrollView().Width - 4, labelWidth = std::min(110.0f, width * 0.4f);
@@ -123,6 +126,19 @@ void Editor::DrawInstrument(Rect area) {
     }
     DrawWave({at.X, y, width, 86}, in, accent);
     y += 94;
+    if (sample) {
+        // The file, relative to the song's folder; it is read once typing stops.
+        if (Fx::TextField(line(Tr("instrument.sample")), {}, in.Sample, {.Placeholder = "samples/kick.wav"})) Touch();
+        UI::Tooltip(Tr("instrument.sample.tip"));
+        if (!UI::Typing() && !in.Sample.empty() && !song.Samples.contains(in.Sample) && triedSample != in.Sample) {
+            triedSample = in.Sample;
+            song.LoadSamples(path.empty() ? folder : path.parent_path());
+        }
+        if (Fx::Spinner(line(Tr("instrument.sample.note"), NoteName(in.SampleNote)), in.SampleNote, 0, 127, 1, 0)) Touch();
+        UI::Tooltip(Tr("instrument.sample.note.tip"));
+        const Rect loopRow = line(Tr("instrument.sample.loop"));
+        if (Fx::CheckBox(loopRow, {}, in.SampleLoop)) Touch();
+    }
     if (Fx::Slider(line(Tr("instrument.volume"), std::format("{:.2f}", in.Volume)), in.Volume, 0, 1, 0.01f)) Touch();
     if (Fx::Slider(line(Tr("instrument.width"), std::format("{:.3f}", in.Width)), in.Width, 0.05f, 0.95f, 0.005f, in.Wave == "square"))
         Touch();
@@ -146,6 +162,44 @@ void Editor::DrawInstrument(Rect area) {
     UI::Tooltip(Tr("instrument.sweep.tip"));
     if (Fx::Slider(line(Tr("instrument.sweep.time"), seconds(in.SweepTime)), in.SweepTime, 0.005f, 1, 0.005f)) Touch();
     if (Fx::Spinner(line(Tr("instrument.transpose")), in.Transpose, -48, 48, 1, 0)) Touch();
+
+    // Version 2: the resonant filter, unison, vibrato, glide and the sends to the song's effects.
+    int filter = std::max(0, IndexOf(Filters, in.Filter));
+    std::vector<std::string> filterNames;
+    for (const std::string& f : Filters) filterNames.push_back(Tr("filter." + f));
+    if (Fx::ComboBox(line(Tr("instrument.filter")), filter, filterNames)) {
+        in.Filter = Filters[std::size_t(filter)];
+        Touch();
+    }
+    if (Fx::Slider(line(Tr("instrument.cutoff"), in.Cutoff <= 0 ? Tr("instrument.off") : std::format("{:.0f} Hz", in.Cutoff)),
+                   in.Cutoff, 0, 12000, 10))
+        Touch();
+    UI::Tooltip(Tr("instrument.cutoff.tip"));
+    const bool filtered = in.Cutoff > 0;
+    if (Fx::Slider(line(Tr("instrument.resonance"), std::format("{:.2f}", in.Resonance)), in.Resonance, 0, 1, 0.01f, filtered))
+        Touch();
+    if (Fx::Slider(line(Tr("instrument.filter.env"), std::format("{:+.1f}", in.FilterEnv)), in.FilterEnv, -4, 8, 0.1f, filtered))
+        Touch();
+    UI::Tooltip(Tr("instrument.filter.env.tip"));
+    const bool oscillator = in.Wave != "noise" && !sample;
+    if (Fx::Spinner(line(Tr("instrument.voices")), in.Voices, 1, 8, 1, oscillator)) Touch();
+    UI::Tooltip(Tr("instrument.voices.tip"));
+    const bool unison = oscillator && in.Voices > 1;
+    if (Fx::Slider(line(Tr("instrument.detune"), std::format("{:.0f} ct", in.Detune)), in.Detune, 0, 100, 1, unison)) Touch();
+    if (Fx::Slider(line(Tr("instrument.spread"), std::format("{:.2f}", in.Spread)), in.Spread, 0, 1, 0.01f, unison)) Touch();
+    if (Fx::Slider(line(Tr("instrument.vibrato"), std::format("{:.2f}", in.Vibrato)), in.Vibrato, 0, 2, 0.01f)) Touch();
+    UI::Tooltip(Tr("instrument.vibrato.tip"));
+    const bool vibrato = in.Vibrato > 0;
+    if (Fx::Slider(line(Tr("instrument.vibrato.rate"), std::format("{:.1f} Hz", in.VibratoRate)), in.VibratoRate, 0.5f, 12, 0.1f, vibrato))
+        Touch();
+    if (Fx::Slider(line(Tr("instrument.vibrato.delay"), seconds(in.VibratoDelay)), in.VibratoDelay, 0, 2, 0.01f, vibrato)) Touch();
+    if (Fx::Slider(line(Tr("instrument.glide"), in.Glide <= 0 ? Tr("instrument.off") : seconds(in.Glide)), in.Glide, 0, 1, 0.005f))
+        Touch();
+    UI::Tooltip(Tr("instrument.glide.tip"));
+    if (Fx::Slider(line(Tr("instrument.reverb"), std::format("{:.2f}", in.Reverb)), in.Reverb, 0, 1, 0.01f)) Touch();
+    UI::Tooltip(Tr("instrument.reverb.tip"));
+    if (Fx::Slider(line(Tr("instrument.delay"), std::format("{:.2f}", in.Delay)), in.Delay, 0, 1, 0.01f)) Touch();
+    UI::Tooltip(Tr("instrument.delay.tip"));
     Fx::EndScrollArea();
 }
 

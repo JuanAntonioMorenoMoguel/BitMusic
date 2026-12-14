@@ -25,9 +25,11 @@ def arp(chords, length, octave_notes):
 def pattern(length, tracks):
     return {"Length": length, "Tracks": [{"Instrument": i, "Notes": n} for i, n in tracks]}
 
-def song(name, bpm, rows, beats, volume, loop, instruments, patterns, order):
-    data = {"Format": "bitmusic", "Version": 1, "Bpm": bpm, "Rows": rows, "Beats": beats, "Volume": volume,
+def song(name, bpm, rows, beats, volume, loop, instruments, patterns, order, version=1, **extra):
+    # extra: the version 2 keys of the song (Swing, HumanizeTime, HumanizeVolume, Reverb, Delay)
+    data = {"Format": "bitmusic", "Version": version, "Bpm": bpm, "Rows": rows, "Beats": beats, "Volume": volume,
             "Loop": loop, "Instruments": instruments, "Patterns": patterns, "Order": order}
+    data.update(extra)
     for p in patterns.values():
         for t in p["Tracks"]:
             assert t["Instrument"] in instruments, t["Instrument"]
@@ -179,4 +181,87 @@ song("prueba-sinte", 100, 4, 4, 0.8, -1, dict(waves, **{
         ("sine", seq(". . . . . . . . . . . . . . . . C5:0.25 . C5:0.5 . C5:0.75 . C5 . 72 . 72.5 . 73 . off .", 32)),
     ]),
 }, ["ondas", "detalles"])
+# ---------------------------------------------------------------- 6. Lluvia: lo-fi, C major, 82 BPM (format version 2)
+# Swing and humanize, jazzy chords on filtered keys and a wide pad, a gliding synth bass, a bell melody with echoes,
+# vinyl hiss and crackle, reverb, and row effects that open the filter in the intro and fade everything at the end.
+bar_chords = ["F3+A3+C4+E4", "F3+B3+E4+G4", "E3+G3+B3+D4", "E3+A3+C4+G4"]   # Dm9, G13, Cmaj9, Am7
+pad_chords = ["A4+C5+E5", "B4+D5+F5", "G4+B4+E5", "A4+C5+E5"]
+bass_lines = ["D2 . . . . . . D2:0.6 . . A1 . . . C2 .", "G1 . . . . . . G1:0.6 . . D2 . . . F2 .",
+              "C2 . . . . . . C2:0.6 . . G1 . . . B1 .", "A1 . . . . . . A1:0.6 . . E2 . . . G1 ."]
+lofi_kick = "C3 . . . . . . C3:0.7 . . C3:0.9 . . . . ."
+lofi_snare = ". . . . C4 . . . . . . . C4 . . C4:0.3"
+lofi_hats = "C8:0.8 . C8:0.4 . C8:0.7 . C8:0.4 . C8:0.8 . C8:0.4 . C8:0.7 . C8:0.5 C8:0.3"
+crackle = "C9:0.5 . . . . . . . . . . C9:0.3 . . . . . . . C9:0.7 . . . . . . . . . . . . . . . C9:0.4 . . . . . . . . . . . . C9:0.6 . . . . . . . . . . . . . . ."
+
+def chords(entries, extra_first=""):  # a list of entries: a chord a bar (entries with effects have spaces)
+    rows = []
+    for b, chord in enumerate(entries):
+        first = chord + ":0.6" + (" " + extra_first if b == 0 and extra_first else "")
+        rows += [first] + [""] * 14 + ["off"]
+    return rows
+
+def fade(notes, length):  # the same entries with "vol>0" over the whole pattern on the first row
+    notes = list(notes) or [""]
+    notes[0] = (notes[0] + " " if notes[0] else "") + "vol>0@%d" % length
+    return notes
+
+melody = ". . E5 . G5 . . . A5 . . . G5 . E5 . D5 . . . . . . . . . . . . . . . " \
+         ". . E5 . G5 . . . A5 . C6 . . . A5 . G5 . . . . . E5 . D5 . . . . . . off"
+lofi = {
+    "kick": {"Wave": "sine", "Volume": 0.6, "Attack": 0.001, "Decay": 0.22, "Sustain": 0, "Release": 0.05,
+             "Sweep": -20, "SweepTime": 0.06, "LowPass": 0.5},
+    "snare": {"Wave": "noise", "Volume": 0.75, "Attack": 0.001, "Decay": 0.16, "Sustain": 0, "Release": 0.08,
+              "Cutoff": 1800, "Filter": "bandpass", "Resonance": 0.3, "Reverb": 0.3},
+    "hat": {"Wave": "noise", "Volume": 0.7, "Attack": 0.001, "Decay": 0.03, "Sustain": 0, "Release": 0.02,
+            "Cutoff": 6000, "Filter": "highpass", "Pan": 0.25},
+    "keys": {"Wave": "triangle", "Volume": 0.22, "Attack": 0.004, "Decay": 1.1, "Sustain": 0.3, "Release": 0.4,
+             "Cutoff": 1300, "FilterEnv": 1.5, "Vibrato": 0.07, "VibratoRate": 0.7, "Reverb": 0.35, "Pan": -0.15},
+    "pad": {"Wave": "saw", "Volume": 0.12, "Attack": 0.8, "Decay": 0.5, "Sustain": 0.8, "Release": 1.5,
+            "Voices": 5, "Detune": 24, "Spread": 0.9, "Cutoff": 1500, "Reverb": 0.5},
+    "bass": {"Wave": "saw", "Volume": 0.38, "Attack": 0.004, "Decay": 0.3, "Sustain": 0.5, "Release": 0.1,
+             "Cutoff": 260, "Resonance": 0.35, "FilterEnv": 1.5, "Glide": 0.05},
+    "bell": {"Wave": "sine", "Volume": 0.11, "Attack": 0.002, "Decay": 0.9, "Sustain": 0.15, "Release": 0.6,
+             "Vibrato": 0.1, "VibratoDelay": 0.3, "Delay": 0.4, "Reverb": 0.35, "Pan": 0.2},
+    "hiss": {"Wave": "noise", "Volume": 0.012, "Attack": 0.5, "Decay": 0, "Sustain": 1, "Release": 1,
+             "Cutoff": 5000, "Transpose": 24},
+    "crackle": {"Wave": "noise", "Volume": 0.3, "Attack": 0, "Decay": 0.004, "Sustain": 0, "Release": 0.002,
+                "Cutoff": 3000, "Filter": "highpass", "Pan": -0.3},
+}
+beat = lambda: [("kick", seq(bars(lofi_kick, lofi_kick, lofi_kick, lofi_kick), 64)),
+                ("snare", seq(bars(lofi_snare, lofi_snare, lofi_snare, lofi_snare), 64)),
+                ("hat", seq(bars(lofi_hats, lofi_hats, lofi_hats, lofi_hats), 64))]
+song("lluvia", 82, 4, 4, 0.75, 1, lofi, {
+    "intro": pattern(64, [
+        ("kick", []), ("snare", []), ("hat", []),
+        ("keys", chords(bar_chords, "cut=-2 cut>0@64")),
+        ("pad", []), ("bass", []), ("bell", []),
+        ("hiss", ["C4"]), ("crackle", seq(crackle, 64)),
+    ]),
+    "a": pattern(64, beat() + [
+        ("keys", chords(bar_chords)),
+        ("pad", chords(pad_chords)),
+        ("bass", seq(bars(*bass_lines), 64)),
+        ("bell", []), ("hiss", []), ("crackle", seq(crackle, 64)),
+    ]),
+    "b": pattern(64, beat() + [
+        ("keys", chords(bar_chords)),
+        ("pad", chords(pad_chords)),
+        ("bass", seq(bars(*bass_lines), 64)),
+        ("bell", seq(melody, 64)), ("hiss", []), ("crackle", seq(crackle, 64)),
+    ]),
+    "outro": pattern(64, [
+        ("kick", fade(seq(bars(lofi_kick, lofi_kick), 64), 64)),
+        ("snare", fade(seq(bars(lofi_snare, lofi_snare), 64), 64)),
+        ("hat", fade(seq(bars(lofi_hats, lofi_hats, lofi_hats), 64), 64)),
+        ("keys", fade(chords(bar_chords), 64)),
+        ("pad", fade(chords(pad_chords), 64)),
+        ("bass", fade(seq(bars(*bass_lines[:2]), 64), 64)),
+        ("bell", []),
+        ("hiss", fade([], 64)),
+        ("crackle", fade(seq(crackle, 64), 64)),
+    ]),
+}, ["intro", "a", "b", "a", "b", "outro"], version=2,
+    Swing=0.28, HumanizeTime=0.008, HumanizeVolume=0.15,
+    Reverb={"Size": 0.75, "Damping": 0.6, "Width": 1, "Volume": 0.9},
+    Delay={"Rows": 3, "Feedback": 0.35, "Damping": 0.45, "Volume": 0.8, "PingPong": True})
 print("ok")

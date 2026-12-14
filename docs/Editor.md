@@ -151,10 +151,12 @@ en la canción) y **Recientes**. Renombrar un instrumento o un patrón actualiza
 ### 4.8 Menús
 
 - **Archivo**: Nuevo, Abrir, Recientes ▸, Guardar, Guardar como, Importar ▸ (MIDI, XM, IT, MOD), Exportar ▸ (WAV,
-  MIDI, XM, IT), Salir. Los ▸ necesitan **submenús** (faltan en JFxStyle).
+  con la opción de masterizarlo para publicar; pistas sueltas; MIDI; XM, IT), Salir. Los ▸ necesitan **submenús**
+  (faltan en JFxStyle).
 - **Editar**: Deshacer, Rehacer, Cortar, Copiar, Pegar, Seleccionar todo, Transponer ▸.
 - **Ver**: las vistas (F5–F10), Tema oscuro, Seguir la reproducción.
-- **Canción**: propiedades (Bpm, Rows, Volume, Loop), limpiar patrones sin usar.
+- **Canción**: propiedades (Bpm, Rows, Volume, Loop; y desde la versión 2 del formato, Swing, humanización, reverb y
+  eco), limpiar patrones sin usar.
 - **Instrumento**: nuevo desde preset ▸, duplicar, probar. **Ayuda**: atajos, acerca de.
 - Textos en `lang/es.json` y `lang/en.json`.
 

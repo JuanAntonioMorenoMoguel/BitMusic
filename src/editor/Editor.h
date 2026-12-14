@@ -77,6 +77,7 @@ struct Editor : BitMotor::Game {
     int octave = 4, editStep = 1;
     std::map<int, int> heldKeys; // keyboard key -> PlayNote id
     int testNote = -1;           // the instrument panel's "Try" button
+    std::string triedSample;     // the last Sample file the instrument panel tried to read
 
     // ---- dialogs
     Dialog dialog = Dialog::None;
@@ -88,6 +89,9 @@ struct Editor : BitMotor::Game {
     std::string renaming;         // "instrument:<name>" or "pattern:<name>"
     int fileSelected = -1;
     int exportPasses = 1;
+    enum class ExportKind { Wav, Stems, Midi };
+    ExportKind exportKind = ExportKind::Wav;
+    bool exportMaster = true;     // a WAV export mastered for streaming (-14 LUFS, 24 bits)
     std::string message; // in the status bar
     double messageTime = -100;
     double autosaveTime = 0;
