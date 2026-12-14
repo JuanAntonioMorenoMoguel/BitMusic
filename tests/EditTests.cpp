@@ -117,10 +117,12 @@ TEST(TransposeKeepsVolumes) {
     SetNote(pattern, 0, 0, "C4:0.5");
     SetNote(pattern, 0, 1, "off");
     SetNote(pattern, 0, 2, "B4");
+    SetNote(pattern, 0, 3, "C4+E4+G4:0.7 vol>0@4");
     Transpose(pattern, 0, 0, 3, 1);
     CHECK(GetNote(pattern, 0, 0) == "C#4:0.5");
     CHECK(GetNote(pattern, 0, 1) == "off");
     CHECK(GetNote(pattern, 0, 2) == "C5");
+    CHECK(GetNote(pattern, 0, 3) == "C#4+F4+G#4:0.7 vol>0@4"); // the whole chord, and its effects stay
 }
 
 TEST(PianoRollBlocks) {

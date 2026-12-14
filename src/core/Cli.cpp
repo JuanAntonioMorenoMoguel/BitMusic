@@ -2,10 +2,12 @@
 
 #include "AppInfo.h"
 #include "BitMusic/Edit.h"
+#include "BitMusic/Midi.h"
 #include "BitMusic/Wav.h"
 
 #include <BitMotor/Audio/Music.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -21,9 +23,14 @@ constexpr std::string_view Usage = R"(BitMusic )" BM_APP_VERSION R"( - music for
 Usage:
   bitmusic                                 open the editor
   bitmusic <song.bitmusic>                 open the editor with a song
-  bitmusic export <song> --wav <out.wav> [--passes N]
-                                           render the song to a WAV file (48000 Hz, 16-bit, stereo);
-                                           N passes: Order, then N-1 times more from Loop (default 1)
+  bitmusic export <song> [--wav <out.wav>] [--stems <folder>] [--midi <out.mid>] [options]
+                                           --wav: the song as a WAV file (48000 Hz, stereo, 16-bit)
+                                           --stems: one WAV per channel, in that folder
+                                           --midi: a standard MIDI file (one pass through Order)
+    --passes N                             Order, then N-1 times more from Loop (default 1)
+    --master                               mastered for streaming: -14 LUFS, true peak -1 dBTP, 24-bit
+    --lufs L, --ceiling C, --compress K    the master's loudness, peak ceiling (dBTP) and glue (0..1)
+    --bits 16|24                           the WAV files' bits (default 16, or 24 with --master)
   bitmusic info <song>                     tempo, length, instruments, patterns and order
   bitmusic help                            this text
   bitmusic version                         the version
@@ -45,31 +52,73 @@ std::optional<BitMotor::Song> LoadSong(const std::string& path, std::ostream& er
     return song;
 }
 
+bool Has(std::span<const std::string> args, std::string_view name) {
+    return std::find(args.begin(), args.end(), name) != args.end();
+}
+
+template <class T> bool Number(std::span<const std::string> args, std::string_view name, T& value, std::ostream& error) {
+    const auto text = Option(args, name);
+    if (!text) return true;
+    const auto [end, failed] = std::from_chars(text->data(), text->data() + text->size(), value);
+    if (failed == std::errc() && end == text->data() + text->size()) return true;
+    error << "bitmusic export: " << name << " needs a number\n";
+    return false;
+}
+
 int Export(std::span<const std::string> args, std::ostream& out, std::ostream& error) {
     if (args.size() < 2 || args[1].starts_with("--")) {
         error << "bitmusic export: which song? (bitmusic export song.bitmusic --wav out.wav)\n";
         return 2;
     }
     const auto wav = Option(args, "--wav");
-    if (!wav || wav->empty()) {
-        error << "bitmusic export: --wav <out.wav> is needed\n";
+    const auto stems = Option(args, "--stems");
+    const auto midi = Option(args, "--midi");
+    if ((!wav || wav->empty()) && (!stems || stems->empty()) && (!midi || midi->empty())) {
+        error << "bitmusic export: --wav <out.wav>, --stems <folder> or --midi <out.mid> is needed\n";
         return 2;
     }
-    int passes = 1;
-    if (const auto text = Option(args, "--passes")) {
-        const auto [end, failed] = std::from_chars(text->data(), text->data() + text->size(), passes);
-        if (failed != std::errc() || end != text->data() + text->size() || passes < 1) {
-            error << "bitmusic export: --passes needs a whole number from 1\n";
-            return 2;
-        }
+    ExportOptions options;
+    options.Master = Has(args, "--master");
+    if (!Number(args, "--passes", options.Passes, error) || options.Passes < 1) {
+        error << "bitmusic export: --passes needs a whole number from 1\n";
+        return 2;
     }
+    if (!Number(args, "--bits", options.Bits, error) || (Option(args, "--bits") && options.Bits != 16 && options.Bits != 24)) {
+        error << "bitmusic export: --bits is 16 or 24\n";
+        return 2;
+    }
+    if (!Number(args, "--lufs", options.Mastering.Loudness, error) ||
+        !Number(args, "--ceiling", options.Mastering.Ceiling, error) ||
+        !Number(args, "--compress", options.Mastering.Compress, error))
+        return 2;
     const auto song = LoadSong(args[1], error);
     if (!song) return 1;
-    if (!ExportWav(*song, *wav, passes)) {
-        error << "bitmusic export: cannot write " << *wav << '\n';
-        return 1;
+    if (wav && !wav->empty()) {
+        MasterReport report;
+        if (!ExportWav(*song, *wav, options, &report)) {
+            error << "bitmusic export: cannot write " << *wav << '\n';
+            return 1;
+        }
+        out << "bitmusic: " << *wav << " written\n";
+        if (options.Master)
+            out << std::format("  mastered: {:.1f} LUFS -> {:.1f} LUFS, true peak {:.1f} dBTP\n", report.LoudnessBefore,
+                               report.Loudness, report.TruePeak);
     }
-    out << "bitmusic: " << *wav << " written\n";
+    if (stems && !stems->empty()) {
+        const auto files = ExportStems(*song, *stems, options);
+        if (files.empty() && Channels(*song) > 0) {
+            error << "bitmusic export: cannot write the stems in " << *stems << '\n';
+            return 1;
+        }
+        out << "bitmusic: " << files.size() << " stems written in " << *stems << '\n';
+    }
+    if (midi && !midi->empty()) {
+        if (!ExportMidi(*song, *midi)) {
+            error << "bitmusic export: cannot write " << *midi << '\n';
+            return 1;
+        }
+        out << "bitmusic: " << *midi << " written\n";
+    }
     return 0;
 }
 

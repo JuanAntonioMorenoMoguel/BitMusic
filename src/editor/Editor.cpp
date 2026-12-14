@@ -2,6 +2,7 @@
 
 #include "AppInfo.h"
 
+#include <BitMusic/Midi.h>
 #include <BitMusic/Presets.h>
 #include <BitMusic/Wav.h>
 
@@ -336,7 +337,7 @@ int Editor::PreviewNote(float note) {
     if (name.empty() || !song.Instruments.contains(name)) name = instrument;
     const auto found = song.Instruments.find(name);
     if (found == song.Instruments.end()) return -1;
-    return Music::PlayNote(found->second, note);
+    return Music::PlayNote(found->second, note, 1, &song);
 }
 
 // ---------------------------------------------------------------- keys
@@ -560,13 +561,18 @@ void Editor::DrawMenus(Rect area) {
             Fx::EndMenu();
         }
         if (Fx::BeginSubMenu(Tr("menu.export"))) {
-            if (Fx::MenuItem(Tr("menu.export.wav"))) {
+            auto open = [&](ExportKind kind, const char* extension) {
                 dialog = Dialog::ExportWav;
-                std::filesystem::path out = path.empty() ? folder / "song.wav" : path;
-                out.replace_extension(".wav");
+                exportKind = kind;
+                std::filesystem::path out = path.empty() ? folder / "song" : path;
+                out.replace_extension(extension);
+                if (kind == ExportKind::Stems) out = out.parent_path() / (out.stem().string() + " stems");
                 field = out.string();
-            }
-            for (const char* format : {"MIDI", "XM", "IT"}) Fx::MenuItem(format, Tr("menu.soon"), false);
+            };
+            if (Fx::MenuItem(Tr("menu.export.wav"))) open(ExportKind::Wav, ".wav");
+            if (Fx::MenuItem(Tr("menu.export.stems"))) open(ExportKind::Stems, "");
+            if (Fx::MenuItem(Tr("menu.export.midi"))) open(ExportKind::Midi, ".mid");
+            for (const char* format : {"XM", "IT"}) Fx::MenuItem(format, Tr("menu.soon"), false);
             Fx::EndMenu();
         }
         Fx::MenuSeparator();
@@ -828,19 +834,40 @@ void Editor::DrawDialog() {
     const bool enter = Input::KeyPressed(Key::Enter) && !UI::Typing();
 
     if (dialog == Dialog::ExportWav) {
-        const Rect inside = Fx::BeginDialog(Rect::FromCenter(Screen::Center(), {560, 200}), Tr("dialog.export.title"));
-        Fx::TextField({inside.X, inside.Y, inside.Width, 28}, Tr("dialog.export.file"), field);
-        Fx::Label({inside.X, inside.Y + 40, inside.Width * 0.5f, 28}, Tr("dialog.export.passes"));
-        Fx::Spinner({inside.X + inside.Width * 0.5f, inside.Y + 40, 80, 28}, exportPasses, 1, 16);
-        UI::Tooltip(Tr("dialog.export.passes.tip"));
+        const bool wav = exportKind == ExportKind::Wav, midi = exportKind == ExportKind::Midi;
+        const char* title = wav ? "dialog.export.title" : midi ? "dialog.export.midi.title" : "dialog.export.stems.title";
+        const Rect inside = Fx::BeginDialog(Rect::FromCenter(Screen::Center(), {560, wav ? 240.0f : 200.0f}), Tr(title));
+        Fx::TextField({inside.X, inside.Y, inside.Width, 28}, Tr(exportKind == ExportKind::Stems ? "dialog.export.folder" : "dialog.export.file"),
+                      field);
+        if (!midi) {
+            Fx::Label({inside.X, inside.Y + 40, inside.Width * 0.5f, 28}, Tr("dialog.export.passes"));
+            Fx::Spinner({inside.X + inside.Width * 0.5f, inside.Y + 40, 80, 28}, exportPasses, 1, 16);
+            UI::Tooltip(Tr("dialog.export.passes.tip"));
+        }
+        if (wav) {
+            Fx::CheckBox({inside.X, inside.Y + 80, inside.Width, 28}, Tr("dialog.export.master"), exportMaster);
+            UI::Tooltip(Tr("dialog.export.master.tip"));
+        }
         const bool go = Fx::DefaultButton({inside.Right() - 230, inside.Bottom() - 30, 110, 30}, Tr("dialog.export")) || enter;
         const bool cancel = Fx::Button({inside.Right() - 110, inside.Bottom() - 30, 110, 30}, Tr("dialog.cancel")) || back;
         Fx::EndDialog();
         if (go) {
             Commit();
-            const std::filesystem::path out = WithExtension(std::filesystem::absolute(field), ".wav");
-            Say(ExportWav(song, out, exportPasses) ? Tr("status.exported", out.filename().string())
-                                                   : Tr("status.cannot.save", out.filename().string()));
+            const ExportOptions options{.Passes = exportPasses, .Master = exportMaster};
+            if (wav) {
+                const std::filesystem::path out = WithExtension(std::filesystem::absolute(field), ".wav");
+                Say(ExportWav(song, out, options) ? Tr("status.exported", out.filename().string())
+                                                  : Tr("status.cannot.save", out.filename().string()));
+            } else if (midi) {
+                const std::filesystem::path out = WithExtension(std::filesystem::absolute(field), ".mid");
+                Say(ExportMidi(song, out) ? Tr("status.exported", out.filename().string())
+                                          : Tr("status.cannot.save", out.filename().string()));
+            } else {
+                const std::filesystem::path out = std::filesystem::absolute(field);
+                const auto files = ExportStems(song, out, ExportOptions{.Passes = exportPasses});
+                Say(!files.empty() ? Tr("status.exported.stems", int(files.size()), out.filename().string())
+                                   : Tr("status.cannot.save", out.filename().string()));
+            }
             dialog = Dialog::None;
         } else if (cancel) {
             dialog = Dialog::None;
@@ -859,7 +886,7 @@ void Editor::DrawDialog() {
         return;
     }
     if (dialog == Dialog::Properties) {
-        const Rect inside = Fx::BeginDialog(Rect::FromCenter(Screen::Center(), {420, 300}), Tr("dialog.properties.title"));
+        const Rect inside = Fx::BeginDialog(Rect::FromCenter(Screen::Center(), {460, 700}), Tr("dialog.properties.title"));
         float y = inside.Y;
         auto line = [&](std::string_view text) {
             Fx::Label({inside.X, y, inside.Width * 0.5f, 28}, text);
@@ -873,6 +900,21 @@ void Editor::DrawDialog() {
         if (Fx::Slider(line(Tr("dialog.properties.volume")), song.Volume, 0, 1, 0.05f)) Touch();
         if (Fx::Spinner(line(Tr("dialog.properties.loop")), song.Loop, -1, std::max(0, int(song.Order.size()) - 1))) Touch();
         UI::Tooltip(Tr("dialog.properties.loop.tip"));
+        // The groove and the song's effects.
+        if (Fx::Slider(line(Tr("dialog.properties.swing")), song.Swing, 0, 0.75f, 0.01f)) Touch();
+        UI::Tooltip(Tr("dialog.properties.swing.tip"));
+        if (Fx::Slider(line(Tr("dialog.properties.humanize.time")), song.HumanizeTime, 0, 0.05f, 0.001f)) Touch();
+        UI::Tooltip(Tr("dialog.properties.humanize.tip"));
+        if (Fx::Slider(line(Tr("dialog.properties.humanize.volume")), song.HumanizeVolume, 0, 1, 0.01f)) Touch();
+        if (Fx::Slider(line(Tr("dialog.properties.reverb.size")), song.Reverb.Size, 0, 1, 0.01f)) Touch();
+        UI::Tooltip(Tr("dialog.properties.reverb.tip"));
+        if (Fx::Slider(line(Tr("dialog.properties.reverb.damping")), song.Reverb.Damping, 0, 1, 0.01f)) Touch();
+        if (Fx::Slider(line(Tr("dialog.properties.reverb.volume")), song.Reverb.Volume, 0, 2, 0.01f)) Touch();
+        if (Fx::Spinner(line(Tr("dialog.properties.delay.rows")), song.Delay.Rows, 0.25f, 64, 0.25f, 2)) Touch();
+        UI::Tooltip(Tr("dialog.properties.delay.tip"));
+        if (Fx::Slider(line(Tr("dialog.properties.delay.feedback")), song.Delay.Feedback, 0, 0.95f, 0.01f)) Touch();
+        if (Fx::Slider(line(Tr("dialog.properties.delay.volume")), song.Delay.Volume, 0, 2, 0.01f)) Touch();
+        if (Fx::CheckBox(line(Tr("dialog.properties.delay.pingpong")), {}, song.Delay.PingPong)) Touch();
         const bool close = Fx::DefaultButton({inside.Right() - 110, inside.Bottom() - 30, 110, 30}, Tr("dialog.close")) ||
                            back || enter;
         Fx::EndDialog();

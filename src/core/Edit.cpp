@@ -203,6 +203,7 @@ void Transpose(Pattern& pattern, int channel, int first, int last, int semitones
         auto entry = NoteEntry::Parse(GetNote(pattern, channel, row));
         if (!entry || entry->Type != NoteEntry::Kind::On) continue;
         entry->Note = std::clamp(entry->Note + float(semitones), 0.0f, 127.0f);
+        for (float& note : entry->Chord) note = std::clamp(note + float(semitones), 0.0f, 127.0f);
         SetNote(pattern, channel, row, entry->ToString());
     }
 }
